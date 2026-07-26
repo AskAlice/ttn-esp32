@@ -1,0 +1,86 @@
+# Garage node — ESP32-S3 + SX1262
+#
+# Pulses the opener's dry contact when the house node sends a command, and
+# broadcasts the reed-switch door position back. No 802.15.4 radio here, so an
+# ESP32-S3 is plenty and all the GPIO/flash headroom stays free for the opener.
+#
+# Pins below are a XIAO ESP32-S3 + Wio-SX1262 mapping. For a Heltec WiFi LoRa 32
+# V3 (integrated SX1262) swap in that board's dedicated radio pins.
+
+esphome:
+  name: garage-node
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+api:
+ota:
+  - platform: esphome
+
+# --- LoRa radio -------------------------------------------------------------
+# frequency / bandwidth / spreading_factor / sync_value MUST match house_node.
+sx126x:
+  dio1_pin: GPIO14
+  cs_pin: GPIO8
+  busy_pin: GPIO13
+  rst_pin: GPIO12
+  modulation: LORA
+  hw_version: sx1262
+  frequency: 915MHz            # US ISM (902-928). Set to your region's band.
+  bandwidth: 125_0kHz
+  spreading_factor: 7          # SF7 for < ~100 m LoS. Bump both nodes together.
+  coding_rate: CR_4_6
+  sync_value: [0x14, 0x24]
+  pa_power: 22                 # dBm, SX1262 max. Mind your band's legal limit.
+  rf_switch: true
+  preamble_size: 8
+
+# --- Point-to-point link ----------------------------------------------------
+packet_transport:
+  - platform: sx126x
+    update_interval: 1s
+    encryption: !secret lora_key
+    rolling_code_enable: true  # replay protection for what we broadcast
+    ping_pong_enable: true     # challenge-response for what we consume
+    ping_pong_recycle_time: 10min
+    # Broadcast the door position up to the house node.
+    binary_sensors:
+      - door_state
+    # The house node is our command source.
+    providers:
+      - name: house-node
+        encryption: !secret lora_key
+
+# --- Opener relay (momentary dry contact, wired parallel to the wall button) -
+switch:
+  - platform: gpio
+    id: opener_relay
+    pin: GPIO2
+    internal: true             # never exposed; only ever pulsed, never latched
+
+binary_sensor:
+  # Reed switch on the door. Broadcast to the house node (see binary_sensors:).
+  - platform: gpio
+    id: door_state
+    name: "Garage Door"
+    device_class: garage_door
+    pin:
+      number: GPIO3
+      mode:
+        input: true
+        pullup: true
+      inverted: true           # reed closed (door shut) reads as "closed"
+
+  # Command received from the house node. A single ON edge pulses the opener;
+  # rolling_code + ping_pong mean a captured/replayed edge is rejected.
+  - platform: packet_transport
+    provider: house-node
+    id: remote_open_cmd
+    type: data
+    on_press:
+      - switch.turn_on: opener_relay
+      - delay: 400ms
+      - switch.turn_off: opener_relay

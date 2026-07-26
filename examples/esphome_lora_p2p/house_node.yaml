@@ -1,0 +1,99 @@
+# House node — ESP32-C6 + SX1262
+#
+# Sits near the Thread border router: this is the Matter/Thread endpoint. It
+# exposes an "Open Garage" control, sends a momentary command over LoRa, and
+# mirrors the garage's door position back up to Matter/Home Assistant.
+#
+# Pins below are a XIAO ESP32-C6 + Wio-SX1262 mapping — adjust to your board.
+
+esphome:
+  name: house-node
+
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+api:
+ota:
+  - platform: esphome
+
+# --- LoRa radio -------------------------------------------------------------
+# frequency / bandwidth / spreading_factor / sync_value MUST match garage_node.
+sx126x:
+  dio1_pin: GPIO14
+  cs_pin: GPIO8
+  busy_pin: GPIO13
+  rst_pin: GPIO12
+  modulation: LORA
+  hw_version: sx1262
+  frequency: 915MHz
+  bandwidth: 125_0kHz
+  spreading_factor: 7
+  coding_rate: CR_4_6
+  sync_value: [0x14, 0x24]
+  pa_power: 22
+  rf_switch: true
+  preamble_size: 8
+
+# --- Point-to-point link ----------------------------------------------------
+packet_transport:
+  - platform: sx126x
+    update_interval: 1s
+    encryption: !secret lora_key
+    rolling_code_enable: true  # replay protection for the command we broadcast
+    ping_pong_enable: true     # challenge-response for what we consume
+    ping_pong_recycle_time: 10min
+    # Broadcast the momentary open command down to the garage.
+    binary_sensors:
+      - garage_cmd
+    # The garage node is our door-state source.
+    providers:
+      - name: garage-node
+        encryption: !secret lora_key
+
+# --- Controls ---------------------------------------------------------------
+button:
+  - platform: template
+    name: "Open Garage"
+    on_press:
+      # Pulse the command binary_sensor; packet_transport ships the ON edge.
+      - binary_sensor.template.publish:
+          id: garage_cmd
+          state: true
+      - delay: 1.2s
+      - binary_sensor.template.publish:
+          id: garage_cmd
+          state: false
+
+binary_sensor:
+  # Momentary command carried to the garage (see binary_sensors: above).
+  - platform: template
+    id: garage_cmd
+    internal: true
+
+  # Door position received from the garage node — surfaced locally / to Matter.
+  - platform: packet_transport
+    provider: garage-node
+    id: garage_door_state
+    name: "Garage Door"
+    device_class: garage_door
+    type: data
+
+  # Link health: goes off if the garage node stops being heard.
+  - platform: packet_transport
+    provider: garage-node
+    type: status
+    name: "Garage Link"
+
+# --- Matter / Thread endpoint ----------------------------------------------
+# The C6 is here to be the Thread/Matter leg. ESPHome's Matter support is still
+# experimental and covers a limited set of device types, so it is left commented
+# rather than shipped broken. Enable per the current docs once your device type
+# is supported: https://esphome.io/components/matter.html  (with openthread:).
+#
+# openthread:
+#   ...
+# matter:
+#   ...
