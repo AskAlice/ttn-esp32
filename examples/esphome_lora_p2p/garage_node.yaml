@@ -54,12 +54,25 @@ packet_transport:
       - name: house-node
         encryption: !secret lora_key
 
-# --- Opener relay (momentary dry contact, wired parallel to the wall button) -
+# --- Opener trigger (direct GPIO, no relay) ---------------------------------
+# Drives the opener's button terminal straight off a GPIO, in parallel with the
+# wall button. Open-drain + inverted means: turn_on pulls the line to ground
+# (trigger), turn_off releases it to high-Z so a pull-up holds it idle. The pin
+# is also high-Z at reset/boot/OTA, so a glitch can't drive the door open.
+#
+# Only safe if that terminal is low-voltage (<= 3.3 V into the pin) and shares
+# ground with the ESP. If it's ~24 V or isolated, keep an optocoupler/relay.
 switch:
   - platform: gpio
-    id: opener_relay
-    pin: GPIO2
-    internal: true             # never exposed; only ever pulsed, never latched
+    id: opener_trigger
+    pin:
+      number: GPIO4            # avoid S3 strapping pins (0, 3, 45, 46)
+      mode:
+        output: true
+        open_drain: true       # can only sink; never drives the line high
+      inverted: true           # turn_on = pull low = trigger
+    restore_mode: ALWAYS_OFF   # released (idle) on boot, never latched
+    internal: true
 
 binary_sensor:
   # Reed switch on the door. Broadcast to the house node (see binary_sensors:).
@@ -81,6 +94,6 @@ binary_sensor:
     id: remote_open_cmd
     type: data
     on_press:
-      - switch.turn_on: opener_relay
+      - switch.turn_on: opener_trigger
       - delay: 400ms
-      - switch.turn_off: opener_relay
+      - switch.turn_off: opener_trigger

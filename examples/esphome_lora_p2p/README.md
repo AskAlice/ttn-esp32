@@ -96,9 +96,14 @@ both together if the link is unreliable.
 3. **Pins are board-specific.** The `sx126x:` pin block is filled in for a
    XIAO ESP32 + Wio-SX1262. For a Heltec WiFi LoRa 32 V3 (integrated SX1262),
    swap in that board's dedicated radio pins from its schematic.
-4. **Wire the opener as a dry contact** in parallel with the wall button, and
-   fit the reed switch so "closed" reads reliably. Never leave the relay
-   latched — the config only ever *pulses* it.
+4. **Wire the opener in parallel with the wall button.** The garage node drives
+   the opener's button terminal directly from a GPIO (open-drain, so the pin
+   only ever sinks to trigger and is high-Z at boot — a reset/OTA glitch can't
+   open the door). This is only safe if that terminal is low-voltage
+   (<= 3.3 V into the pin) and shares ground with the ESP; if it's ~24 V or
+   isolated, put an optocoupler or relay in between. Fit the reed switch so
+   "closed" reads reliably. The config only ever *pulses* the line, never
+   latches it.
 5. Copy `secrets.yaml.example` to `secrets.yaml`, set a real `lora_key`, and
    keep it out of version control.
 
